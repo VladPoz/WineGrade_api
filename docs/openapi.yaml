@@ -1,0 +1,1325 @@
+openapi: 3.1.0
+info:
+  title: VinoGrade API
+  version: 1.0.0
+  description: |
+    REST API учебного проекта VinoGrade: каталог вин, дегустационные мероприятия, бронирования,
+    QR-коды и оценки вин участниками.
+
+    **Оплата демонстрационная.** Платёжные шлюзы не подключены, реальные деньги не списываются.
+    Принимаются только тестовые номера карт; хранятся бренд и последние 4 цифры, CVV не запрашивается.
+
+    Все ответы имеют общий формат:
+    * успех: `{ "success": true, "data": ..., "message": "..." }`;
+    * ошибка: `{ "success": false, "message": "...", "errors": { "field": ["..."] } }`;
+    * списки с пагинацией: дополнительно `current_page`, `per_page`, `total`, `last_page`.
+servers:
+  - url: http://localhost:8000/api
+tags:
+  - name: Auth
+  - name: Profile
+  - name: Cards
+  - name: Wines
+  - name: Events
+  - name: Bookings
+  - name: Tasting
+  - name: Admin
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: Токен из ответа `/auth/register` или `/auth/login`.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    Token:
+      name: token
+      in: path
+      required: true
+      description: Случайный токен QR-кода (не содержит ID записей).
+      schema: { type: string }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PerPage:
+      name: per_page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 50 }
+
+  responses:
+    Error:
+      description: Ошибка
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Не передан или недействителен токен
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Недостаточно прав
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Конфликт состояния (например, повторное бронирование или повторная оценка)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Invalid:
+      description: Ошибка валидации
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: Превышен лимит запросов
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [success, message, errors]
+      properties:
+        success: { type: boolean, const: false }
+        message: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+    Envelope:
+      type: object
+      required: [success, data, message]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+    Pagination:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        current_page: { type: integer }
+        per_page: { type: integer }
+        total: { type: integer }
+        last_page: { type: integer }
+    Decimal:
+      type: string
+      pattern: '^-?\d+(\.\d+)?$'
+      example: '15000.00'
+
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        login: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [user, admin] }
+        created_at: { type: string, format: date-time }
+    IssuedToken:
+      type: object
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        token: { type: string }
+        token_type: { type: string, const: Bearer }
+    Statistics:
+      type: object
+      properties:
+        attended_events: { type: integer }
+        reviewed_wines: { type: integer }
+        average_score: { type: [number, 'null'], example: 4.34 }
+    Profile:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          properties:
+            favorites:
+              type: array
+              items: { $ref: '#/components/schemas/Wine' }
+            statistics: { $ref: '#/components/schemas/Statistics' }
+
+    Rating:
+      type: object
+      description: Средние значения по реальным отзывам; `null`, пока отзывов нет.
+      properties:
+        average: { type: [number, 'null'] }
+        taste: { type: [number, 'null'] }
+        aroma: { type: [number, 'null'] }
+        color: { type: [number, 'null'] }
+        reviews_count: { type: integer }
+    Wine:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        producer: { type: string }
+        country: { type: string }
+        region: { type: [string, 'null'] }
+        production_year: { type: integer }
+        wine_type: { type: string }
+        grape_variety: { type: string }
+        alcohol_percentage: { $ref: '#/components/schemas/Decimal' }
+        image: { type: [string, 'null'], format: uri }
+        rating: { $ref: '#/components/schemas/Rating' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WineInput:
+      type: object
+      required: [name, producer, country, production_year, wine_type, grape_variety, alcohol_percentage]
+      properties:
+        name: { type: string, maxLength: 255 }
+        description: { type: [string, 'null'], maxLength: 5000 }
+        producer: { type: string, description: Производитель (создаётся при первом упоминании) }
+        country: { type: string }
+        region: { type: [string, 'null'] }
+        production_year: { type: integer, minimum: 1800, maximum: 2100 }
+        wine_type: { type: string, example: Red }
+        grape_variety: { type: string, example: Saperavi }
+        alcohol_percentage: { type: number, minimum: 0, maximum: 100 }
+        image: { type: [string, 'null'], format: uri }
+
+    Plan:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string, example: Basic }
+        wine_count: { type: integer, example: 3 }
+        duration_minutes: { type: integer, example: 60 }
+        program: { type: string }
+        price: { $ref: '#/components/schemas/Decimal' }
+    PlanInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 50 }
+        wine_count: { type: integer, minimum: 1, maximum: 20 }
+        duration_minutes: { type: integer, minimum: 15, maximum: 600 }
+        program: { type: string }
+        price: { type: number, minimum: 0 }
+
+    EventStatus:
+      type: string
+      enum: [draft, published, completed, cancelled]
+    Event:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        location: { type: string }
+        address: { type: string }
+        event_date: { type: string, format: date }
+        start_time: { type: string, example: '19:00:00' }
+        end_time: { type: string, example: '20:30:00' }
+        duration: { type: integer, description: Длительность в минутах }
+        capacity: { type: integer }
+        available_places: { type: integer }
+        status: { $ref: '#/components/schemas/EventStatus' }
+        price: { $ref: '#/components/schemas/Decimal' }
+        plan: { $ref: '#/components/schemas/Plan' }
+        published_at: { type: [string, 'null'], format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+    EventWine:
+      type: object
+      properties:
+        wine_id: { type: integer }
+        position: { type: integer }
+        name: { type: string }
+        producer: { type: string }
+        wine_type: { type: string }
+        production_year: { type: integer }
+        description: { type: [string, 'null'] }
+        note: { type: [string, 'null'], description: Краткое описание вина в программе }
+        url: { type: string, format: uri, description: Ссылка на карточку вина }
+    ScheduleItem:
+      type: object
+      properties:
+        id: { type: integer }
+        starts_at: { type: string, example: '19:15:00' }
+        title: { type: string }
+        description: { type: [string, 'null'] }
+    EventDetail:
+      allOf:
+        - $ref: '#/components/schemas/Event'
+        - type: object
+          properties:
+            venue:
+              type: object
+              properties:
+                location: { type: string }
+                address: { type: string }
+            wines:
+              type: array
+              items: { $ref: '#/components/schemas/EventWine' }
+            schedule:
+              type: array
+              items: { $ref: '#/components/schemas/ScheduleItem' }
+    EventInput:
+      type: object
+      required: [plan_id, name, location, address, event_date, start_time, end_time, capacity]
+      properties:
+        plan_id: { type: integer }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        location: { type: string }
+        address: { type: string }
+        event_date: { type: string, format: date, description: Сегодня или позже }
+        start_time: { type: string, example: '19:00' }
+        end_time: { type: string, example: '20:30', description: Позже start_time }
+        capacity: { type: integer, minimum: 1, maximum: 10000 }
+        wines:
+          type: array
+          description: Не больше, чем `wine_count` тарифа; при публикации — ровно столько.
+          items:
+            type: object
+            required: [wine_id]
+            properties:
+              wine_id: { type: integer }
+              note: { type: [string, 'null'] }
+        schedule:
+          type: array
+          items:
+            type: object
+            required: [starts_at, title]
+            properties:
+              starts_at: { type: string, example: '19:15' }
+              title: { type: string }
+              description: { type: [string, 'null'] }
+    QrCode:
+      type: object
+      properties:
+        token: { type: string }
+        url: { type: string, format: uri }
+        svg: { type: string, description: Готовое SVG-изображение QR-кода }
+
+    Card:
+      type: object
+      properties:
+        id: { type: integer }
+        holder_name: { type: string }
+        brand: { type: string, example: visa }
+        last_four: { type: string, example: '4242' }
+        masked_number: { type: string, example: '•••• •••• •••• 4242' }
+        exp_month: { type: integer }
+        exp_year: { type: integer }
+        is_test_card: { type: boolean, const: true }
+        notice: { type: string }
+    CardInput:
+      type: object
+      required: [number, holder_name, exp_month, exp_year]
+      description: |
+        Только тестовые номера: `4242 4242 4242 4242` (Visa), `5555 5555 5555 4444` (Mastercard),
+        `2200 0000 0000 0004` (МИР) — оплата проходит; `4000 0000 0000 0002` — оплата отклоняется.
+        Полный номер не сохраняется, CVV не принимается.
+      properties:
+        number: { type: string, example: '4242 4242 4242 4242' }
+        holder_name: { type: string }
+        exp_month: { type: integer, minimum: 1, maximum: 12 }
+        exp_year: { type: integer }
+    Payment:
+      type: object
+      properties:
+        id: { type: integer }
+        booking_id: { type: integer }
+        amount: { $ref: '#/components/schemas/Decimal' }
+        currency: { type: string, example: KZT }
+        status: { type: string, enum: [simulated, failed] }
+        is_real_transaction: { type: boolean, const: false }
+        notice: { type: string }
+        card: { $ref: '#/components/schemas/Card' }
+        created_at: { type: string, format: date-time }
+    Booking:
+      type: object
+      properties:
+        id: { type: integer }
+        status: { type: string, enum: [pending, confirmed, cancelled, attended] }
+        amount: { $ref: '#/components/schemas/Decimal' }
+        promo_code: { type: [string, 'null'], example: VG-K3J9QX2LMB }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        attended_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        event: { $ref: '#/components/schemas/Event' }
+        participant: { $ref: '#/components/schemas/User' }
+        payments:
+          type: array
+          items: { $ref: '#/components/schemas/Payment' }
+    BookingReceipt:
+      allOf:
+        - $ref: '#/components/schemas/Booking'
+        - type: object
+          properties:
+            payment_notice: { type: string }
+    PromoCodeCheck:
+      type: object
+      properties:
+        code: { type: string }
+        valid: { type: boolean }
+        reason: { type: [string, 'null'] }
+        used_at: { type: [string, 'null'], format: date-time }
+        booking: { $ref: '#/components/schemas/Booking' }
+
+    Review:
+      type: object
+      properties:
+        id: { type: integer }
+        wine_id: { type: integer }
+        event_id: { type: integer }
+        taste: { type: integer, minimum: 1, maximum: 5 }
+        aroma: { type: integer, minimum: 1, maximum: 5 }
+        color: { type: integer, minimum: 1, maximum: 5 }
+        overall_score: { $ref: '#/components/schemas/Decimal' }
+        comment: { type: [string, 'null'] }
+        reviewer: { type: string }
+        created_at: { type: string, format: date-time }
+    ReviewInput:
+      type: object
+      required: [taste, aroma, color]
+      properties:
+        taste: { type: integer, minimum: 1, maximum: 5 }
+        aroma: { type: integer, minimum: 1, maximum: 5 }
+        color: { type: integer, minimum: 1, maximum: 5 }
+        comment: { type: [string, 'null'], maxLength: 2000 }
+    ReviewForm:
+      type: object
+      properties:
+        token: { type: string }
+        event: { $ref: '#/components/schemas/Event' }
+        wine: { $ref: '#/components/schemas/Wine' }
+        can_review: { type: boolean }
+        reviews_close_at: { type: string, format: date-time }
+        criteria: { type: array, items: { type: string }, example: [taste, aroma, color] }
+        scale: { type: array, items: { type: integer }, example: [1, 5] }
+    EventStatistics:
+      type: object
+      properties:
+        event_id: { type: integer }
+        capacity: { type: integer }
+        available_places: { type: integer }
+        booked_places: { type: integer }
+        bookings:
+          type: object
+          properties:
+            pending: { type: integer }
+            confirmed: { type: integer }
+            cancelled: { type: integer }
+            attended: { type: integer }
+        simulated_revenue: { $ref: '#/components/schemas/Decimal' }
+        failed_payments: { type: integer }
+        reviews_count: { type: integer }
+        average_score: { type: [number, 'null'] }
+        wines:
+          type: array
+          items:
+            type: object
+            properties:
+              wine_id: { type: integer }
+              name: { type: string }
+              reviews_count: { type: integer }
+              average_score: { type: [number, 'null'] }
+              average_taste: { type: [number, 'null'] }
+              average_aroma: { type: [number, 'null'] }
+              average_color: { type: [number, 'null'] }
+
+x-envelope: &ok
+  description: Успех (данные — в поле `data`)
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Регистрация
+      description: Не более 10 запросов в минуту.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, email, password, password_confirmation]
+              properties:
+                login: { type: string, minLength: 3, maxLength: 50, description: 'Латиница, цифры, - и _; уникален' }
+                email: { type: string, format: email, description: Уникален }
+                password: { type: string, minLength: 8 }
+                password_confirmation: { type: string }
+      responses:
+        '201':
+          description: Пользователь создан, выдан токен
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/IssuedToken' } }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Вход по email и паролю
+      description: После 5 неудачных попыток в минуту вход временно блокируется (429).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Выдан токен
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/IssuedToken' } }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Выход (отзыв текущего токена)
+      security: [{ bearer: [] }]
+      responses:
+        '200': *ok
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Текущий пользователь
+      security: [{ bearer: [] }]
+      responses:
+        '200':
+          description: Пользователь
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/User' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /profile:
+    get:
+      tags: [Profile]
+      summary: Профиль, избранное и статистика
+      security: [{ bearer: [] }]
+      responses:
+        '200':
+          description: Профиль
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/Profile' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /profile/statistics:
+    get:
+      tags: [Profile]
+      summary: Посещённые мероприятия, оценённые вина, средняя оценка
+      security: [{ bearer: [] }]
+      responses:
+        '200':
+          description: Статистика
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/Statistics' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /profile/favorites:
+    get:
+      tags: [Profile]
+      summary: Избранные вина
+      security: [{ bearer: [] }]
+      responses:
+        '200':
+          description: Список вин
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Wine' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /profile/favorites/{wine_id}:
+    parameters:
+      - { name: wine_id, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Profile]
+      summary: Добавить вино в избранное (повторное добавление не создаёт дубликат)
+      security: [{ bearer: [] }]
+      responses:
+        '201': *ok
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Profile]
+      summary: Удалить вино из избранного
+      security: [{ bearer: [] }]
+      responses:
+        '200': *ok
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /profile/bookings:
+    get:
+      tags: [Profile, Bookings]
+      summary: Бронирования пользователя
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Page' }]
+      responses:
+        '200':
+          description: Страница бронирований
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Booking' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /profile/cards:
+    get:
+      tags: [Cards]
+      summary: Тестовые карты пользователя
+      security: [{ bearer: [] }]
+      responses:
+        '200':
+          description: Карты (только последние 4 цифры)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Card' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Cards]
+      summary: Добавить тестовую карту
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CardInput' }
+      responses:
+        '201':
+          description: Карта добавлена
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/Card' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /profile/cards/{id}:
+    delete:
+      tags: [Cards]
+      summary: Удалить свою тестовую карту
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': *ok
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /wines:
+    get:
+      tags: [Wines]
+      summary: Каталог вин
+      parameters:
+        - { name: search, in: query, description: Поиск по названию, schema: { type: string } }
+        - { name: year, in: query, description: Год производства, schema: { type: integer } }
+        - { name: sort, in: query, schema: { type: string, enum: [name, rating], default: name } }
+        - { name: direction, in: query, description: 'По умолчанию asc для name, desc для rating', schema: { type: string, enum: [asc, desc] } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Страница вин
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Wine' } } }
+  /wines/{id}:
+    get:
+      tags: [Wines]
+      summary: Карточка вина с рейтингом
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Вино
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/Wine' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /plans:
+    get:
+      tags: [Events]
+      summary: Тарифы мероприятий
+      responses:
+        '200':
+          description: Тарифы
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Plan' } } }
+
+  /events:
+    get:
+      tags: [Events]
+      summary: Опубликованные, завершённые и отменённые мероприятия
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Страница мероприятий
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Event' } } }
+  /events/{id}:
+    get:
+      tags: [Events]
+      summary: Страница мероприятия (тариф, вина, расписание, площадка, цена, свободные места)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Мероприятие
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/EventDetail' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events/{id}/wines:
+    get:
+      tags: [Events]
+      summary: Вина мероприятия
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Вина
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/EventWine' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events/{id}/schedule:
+    get:
+      tags: [Events]
+      summary: Расписание мероприятия
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Расписание
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/ScheduleItem' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events/{id}/qr:
+    get:
+      tags: [Events]
+      summary: QR-код мероприятия (ведёт на публичную страницу)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: QR-код
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/QrCode' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events/scan/{token}:
+    get:
+      tags: [Events]
+      summary: Открыть мероприятие по токену QR-кода
+      parameters: [{ $ref: '#/components/parameters/Token' }]
+      responses:
+        '200':
+          description: Мероприятие
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/EventDetail' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /events/{event_id}/wines/{wine_id}/qr:
+    get:
+      tags: [Admin, Tasting]
+      summary: QR-код вина на мероприятии (только администратор)
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: event_id, in: path, required: true, schema: { type: integer } }
+        - { name: wine_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: QR-код, ведущий на страницу оценки
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/QrCode' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /bookings:
+    post:
+      tags: [Bookings]
+      summary: Забронировать место
+      description: |
+        В одной транзакции с блокировкой строки мероприятия: проверка статуса и свободных мест,
+        проверка отсутствия активного бронирования, демо-оплата, генерация промокода, подтверждение.
+        Для платного мероприятия нужна тестовая карта пользователя. Если тестовая карта «отклоняет»
+        оплату, бронирование отменяется, место не занимается, ответ — 422 с данными бронирования.
+        Не более 20 запросов в минуту.
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event_id]
+              properties:
+                event_id: { type: integer }
+                card_id: { type: [integer, 'null'] }
+      responses:
+        '201':
+          description: Бронирование подтверждено, демо-оплата проведена
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/BookingReceipt' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /bookings/{id}:
+    get:
+      tags: [Bookings]
+      summary: Бронирование (владелец или администратор)
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Бронирование
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/BookingReceipt' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /bookings/{id}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Отменить своё бронирование (место возвращается)
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Отменено
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/BookingReceipt' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tasting/scan/{token}:
+    get:
+      tags: [Tasting]
+      summary: Сканирование QR-кода вина
+      description: |
+        Проверки: пользователь авторизован; QR существует и относится к программе мероприятия;
+        мероприятие завершено; у пользователя есть бронирование со статусом attended;
+        вино ещё не оценено им на этом мероприятии; не истекло окно оценки
+        (`REVIEW_WINDOW_HOURS` часов после завершения).
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Token' }]
+      responses:
+        '200':
+          description: Оценка доступна
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/ReviewForm' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /tasting/{token}/review:
+    parameters: [{ $ref: '#/components/parameters/Token' }]
+    get:
+      tags: [Tasting]
+      summary: Данные формы оценки (те же проверки, что и при сканировании)
+      security: [{ bearer: [] }]
+      responses:
+        '200':
+          description: Форма оценки
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/ReviewForm' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    post:
+      tags: [Tasting]
+      summary: Оценить вино
+      description: Общая оценка = (вкус + аромат + цвет) / 3, округление до 2 знаков (5, 4, 5 → 4.67).
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewInput' }
+      responses:
+        '201':
+          description: Отзыв сохранён
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          review: { $ref: '#/components/schemas/Review' }
+                          wine_rating: { $ref: '#/components/schemas/Rating' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /admin/wines:
+    post:
+      tags: [Admin]
+      summary: Создать вино
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WineInput' }
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/Wine' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/wines/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    put:
+      tags: [Admin]
+      summary: Изменить вино
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WineInput' }
+      responses:
+        '200':
+          description: Изменено
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/Wine' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+    delete:
+      tags: [Admin]
+      summary: Удалить вино (нельзя, если оно входит в программу мероприятия)
+      security: [{ bearer: [] }]
+      responses:
+        '204': { description: Удалено }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/wines/{id}/reviews:
+    get:
+      tags: [Admin]
+      summary: Отзывы о вине
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Page' }]
+      responses:
+        '200':
+          description: Страница отзывов
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Review' } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/plans:
+    get:
+      tags: [Admin]
+      summary: Тарифы
+      security: [{ bearer: [] }]
+      responses:
+        '200':
+          description: Тарифы
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Plan' } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin]
+      summary: Создать тариф
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/PlanInput'
+                - required: [name, wine_count, duration_minutes, program, price]
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/Plan' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/plans/{id}:
+    put:
+      tags: [Admin]
+      summary: Изменить цену и характеристики тарифа (передаются только изменяемые поля)
+      description: Уже созданные бронирования сохраняют свою сумму.
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanInput' }
+      responses:
+        '200':
+          description: Изменён
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/Plan' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /admin/events:
+    get:
+      tags: [Admin]
+      summary: Все мероприятия, включая черновики
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/EventStatus' } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Страница мероприятий
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Event' } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin]
+      summary: Создать мероприятие (черновик) с программой и расписанием
+      description: При сохранении программы для каждого вина генерируется QR-код со случайным токеном.
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventInput' }
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/EventDetail' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/events/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Admin]
+      summary: Мероприятие (в любом статусе)
+      security: [{ bearer: [] }]
+      responses:
+        '200':
+          description: Мероприятие
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/EventDetail' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Admin]
+      summary: Изменить черновик или опубликованное мероприятие
+      description: Вместимость нельзя уменьшить ниже числа уже занятых мест.
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventInput' }
+      responses:
+        '200':
+          description: Изменено
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/EventDetail' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+    delete:
+      tags: [Admin]
+      summary: Удалить черновик
+      security: [{ bearer: [] }]
+      responses:
+        '204': { description: Удалено }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/events/{id}/publish:
+    post:
+      tags: [Admin]
+      summary: Опубликовать (число вин должно совпадать с тарифом; создаются QR-коды)
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': *ok
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/events/{id}/complete:
+    post:
+      tags: [Admin]
+      summary: Завершить опубликованное мероприятие (открывает окно оценки)
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': *ok
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/events/{id}/cancel:
+    post:
+      tags: [Admin]
+      summary: Отменить мероприятие вместе с активными бронированиями
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': *ok
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/events/{id}/statistics:
+    get:
+      tags: [Admin]
+      summary: Статистика мероприятия
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Статистика
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/EventStatistics' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/bookings:
+    get:
+      tags: [Admin]
+      summary: Бронирования с участниками, промокодами и демо-платежами
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: event_id, in: query, schema: { type: integer } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, confirmed, cancelled, attended] } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Страница бронирований
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Booking' } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/bookings/{id}/attendance:
+    post:
+      tags: [Admin]
+      summary: Подтвердить посещение по промокоду (код гасится и больше не принимается)
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, example: VG-K3J9QX2LMB }
+      responses:
+        '200':
+          description: Посещение подтверждено
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/BookingReceipt' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/promo-codes/verify:
+    post:
+      tags: [Admin]
+      summary: Найти и проверить промокод (без погашения)
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '200':
+          description: Результат проверки и данные участника
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties: { data: { $ref: '#/components/schemas/PromoCodeCheck' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/payments:
+    get:
+      tags: [Admin]
+      summary: Журнал демо-платежей
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [simulated, failed] } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Страница платежей
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - properties: { data: { type: array, items: { $ref: '#/components/schemas/Payment' } } }
+        '403': { $ref: '#/components/responses/Forbidden' }

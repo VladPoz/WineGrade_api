@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: vinograde
+      POSTGRES_USER: vinograde
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-vinograde}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vinograde -d vinograde"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_NAME: VinoGrade
+      APP_KEY: ${APP_KEY:?Set APP_KEY in .env (cargo run -- key:generate --show)}
+      APP_URL: ${APP_URL:-http://localhost:8000}
+      DB_CONNECTION: postgres
+      DATABASE_URL: postgres://vinograde:${DB_PASSWORD:-vinograde}@db:5432/vinograde
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: sync
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      REVIEW_WINDOW_HOURS: ${REVIEW_WINDOW_HOURS:-24}
+    ports:
+      - "8000:8000"
+
+volumes:
+  postgres-data:
