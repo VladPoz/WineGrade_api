@@ -191,7 +191,7 @@ components:
         wine_type: { type: string, example: Red }
         grape_variety: { type: string, example: Saperavi }
         alcohol_percentage: { type: number, minimum: 0, maximum: 100 }
-        image: { type: [string, 'null'], format: uri }
+        image: { type: string, format: binary, description: Фото бутылки, JPEG/PNG/GIF/BMP/WebP до 5 МБ. Без файла фото не меняется }
 
     Plan:
       type: object
@@ -244,6 +244,7 @@ components:
         wine_type: { type: string }
         production_year: { type: integer }
         description: { type: [string, 'null'] }
+        image: { type: [string, 'null'], format: uri }
         note: { type: [string, 'null'], description: Краткое описание вина в программе }
         url: { type: string, format: uri, description: Ссылка на карточку вина }
     ScheduleItem:
@@ -962,7 +963,7 @@ paths:
       requestBody:
         required: true
         content:
-          application/json:
+          multipart/form-data:
             schema: { $ref: '#/components/schemas/WineInput' }
       responses:
         '201':
@@ -985,7 +986,7 @@ paths:
       requestBody:
         required: true
         content:
-          application/json:
+          multipart/form-data:
             schema: { $ref: '#/components/schemas/WineInput' }
       responses:
         '200':

@@ -1,5 +1,7 @@
 use app::models::{TastingReview, User, Wine};
+use laravel::http::client::Attachment;
 use laravel::model::create;
+use laravel::storage;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -118,46 +120,71 @@ async fn a_wine_without_reviews_has_no_rating(app: Application) -> laravel::Resu
 
 #[laravel::test]
 async fn admins_manage_the_catalog(app: Application) -> laravel::Result<()> {
+    let _photos = storage::fake("public")?;
     let admin = User::factory().admin().create().await?;
 
     let response = app
         .post("/api/admin/wines")
         .acting_as(&admin)
-        .json(json!({
-            "name": "Saperavi Reserve",
-            "description": "Deep and spicy.",
-            "producer": "Kakheti Cellars",
-            "country": "Georgia",
-            "region": "Kakheti",
-            "production_year": 2019,
-            "wine_type": "Red",
-            "grape_variety": "Saperavi",
-            "alcohol_percentage": 13.5,
-            "image": "https://example.com/saperavi.jpg",
-        }))
+        .attach("image", Attachment::fake_image("saperavi.png", 40, 80))
+        .form([
+            ("name", "Saperavi Reserve"),
+            ("description", "Deep and spicy."),
+            ("producer", "Kakheti Cellars"),
+            ("country", "Georgia"),
+            ("region", "Kakheti"),
+            ("production_year", "2019"),
+            ("wine_type", "Red"),
+            ("grape_variety", "Saperavi"),
+            ("alcohol_percentage", "13.5"),
+        ])
         .await;
 
     response
         .assert_created()
         .assert_json_path("data.producer", "Kakheti Cellars")
-        .assert_json_path("data.grape_variety", "Saperavi");
+        .assert_json_path("data.grape_variety", "Saperavi")
+        .assert_json_path("data.alcohol_percentage", "13.5");
 
     let id = response.json()["data"]["id"].as_i64().unwrap();
+    let photo = response.json()["data"]["image"].as_str().unwrap().to_owned();
+    assert!(
+        photo.contains("/wines/"),
+        "the photo is stored on the public disk: {photo}"
+    );
 
+    // Without a new file the wine keeps its photo.
     app.put(format!("/api/admin/wines/{id}"))
         .acting_as(&admin)
-        .json(json!({
-            "name": "Saperavi Grand Reserve",
-            "producer": "Kakheti Cellars",
-            "country": "Georgia",
-            "production_year": 2019,
-            "wine_type": "Red",
-            "grape_variety": "Saperavi",
-            "alcohol_percentage": 14,
-        }))
+        .form([
+            ("name", "Saperavi Grand Reserve"),
+            ("producer", "Kakheti Cellars"),
+            ("country", "Georgia"),
+            ("production_year", "2019"),
+            ("wine_type", "Red"),
+            ("grape_variety", "Saperavi"),
+            ("alcohol_percentage", "14"),
+        ])
         .await
         .assert_ok()
-        .assert_json_path("data.name", "Saperavi Grand Reserve");
+        .assert_json_path("data.name", "Saperavi Grand Reserve")
+        .assert_json_path("data.image", photo.as_str());
+
+    // A new file replaces it.
+    app.put(format!("/api/admin/wines/{id}"))
+        .acting_as(&admin)
+        .attach("image", Attachment::fake_image("saperavi-2.png", 40, 80))
+        .form([
+            ("name", "Saperavi Grand Reserve"),
+            ("producer", "Kakheti Cellars"),
+            ("country", "Georgia"),
+            ("production_year", "2019"),
+            ("wine_type", "Red"),
+            ("grape_variety", "Saperavi"),
+            ("alcohol_percentage", "14"),
+        ])
+        .await
+        .assert_ok();
 
     app.delete(format!("/api/admin/wines/{id}"))
         .acting_as(&admin)

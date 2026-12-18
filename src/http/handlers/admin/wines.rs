@@ -1,4 +1,4 @@
-use laravel::http::NoContent;
+use laravel::http::{NoContent, UploadedFile};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
@@ -29,12 +29,16 @@ pub struct WineForm {
     pub grape_variety: String,
     #[validate(required, between(0, 100), decimal(0, 1))]
     pub alcohol_percentage: Decimal,
-    #[validate(url, max_length(2048))]
-    pub image: Option<String>,
+    #[validate(image, max_kilobytes(5120))]
+    pub image: Option<UploadedFile>,
 }
 
 pub async fn store(Valid(form): Valid<WineForm>) -> laravel::Result<Success<WineResource>> {
     let references = catalog::references(&form.producer, &form.wine_type, &form.grape_variety).await?;
+    let image = match form.image {
+        Some(file) => Some(photo_url(&file).await?),
+        None => None,
+    };
 
     let wine = create!(Wine {
         name: form.name.trim(),
@@ -46,7 +50,7 @@ pub async fn store(Valid(form): Valid<WineForm>) -> laravel::Result<Success<Wine
         wine_type: &references.wine_type,
         grape_variety: &references.grape_variety,
         alcohol_percentage: form.alcohol_percentage,
-        image: form.image,
+        image: image,
     })
     .await?;
 
@@ -55,6 +59,11 @@ pub async fn store(Valid(form): Valid<WineForm>) -> laravel::Result<Success<Wine
 
 pub async fn update(mut wine: Wine, Valid(form): Valid<WineForm>) -> laravel::Result<Success<WineResource>> {
     let references = catalog::references(&form.producer, &form.wine_type, &form.grape_variety).await?;
+    // Without a new file the wine keeps its current photo.
+    let image = match form.image {
+        Some(file) => Some(photo_url(&file).await?),
+        None => wine.image.clone(),
+    };
 
     update!(wine {
         name: form.name.trim(),
@@ -66,7 +75,7 @@ pub async fn update(mut wine: Wine, Valid(form): Valid<WineForm>) -> laravel::Re
         wine_type_id: references.wine_type.id,
         grape_variety_id: references.grape_variety.id,
         alcohol_percentage: form.alcohol_percentage,
-        image: form.image,
+        image: image,
     })
     .await?;
 
@@ -87,6 +96,14 @@ pub async fn destroy(wine: Wine) -> laravel::Result<NoContent> {
     wine.delete().await?;
 
     Ok(NoContent)
+}
+
+/// Keeps the uploaded photo on the public disk and returns its URL, the same form seeded wines use.
+// shortcut: replaced photos stay on disk as orphans (seeded wines share files), prune when storage grows
+async fn photo_url(file: &UploadedFile) -> laravel::Result<String> {
+    let path = file.store("wines").disk("public").await?;
+
+    laravel::storage::disk("public")?.url(&path).await
 }
 
 async fn details(id: i64) -> laravel::Result<WineResource> {

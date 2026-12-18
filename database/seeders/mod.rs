@@ -64,6 +64,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "White",
             "Albariño",
             "12.5",
+            "Свежее белое из Галисии с цитрусовыми, персиком и выраженной солоноватой минеральностью. Высокая кислотность делает его идеальным спутником морепродуктов и лёгких закусок.",
         ),
         (
             "Шардоне Резерв",
@@ -74,6 +75,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "White",
             "Chardonnay",
             "13.0",
+            "Полнотелое бургундское белое с нотами спелого яблока, сливочного масла и тостов после выдержки в дубе. Кремовая текстура и долгое, мягкое послевкусие.",
         ),
         (
             "Совиньон Блан Мальборо",
@@ -84,6 +86,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "White",
             "Sauvignon Blanc",
             "12.0",
+            "Яркое и сочное вино с травянистыми оттенками, крыжовником и маракуйей. Бодрая кислотность и свежесть делают его отличным аперитивом.",
         ),
         (
             "Саперави Кахети",
@@ -94,6 +97,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "Red",
             "Saperavi",
             "13.5",
+            "Сухое красное из сорта Саперави с насыщенным тёмным цветом. В аромате ежевика, слива и специи, в структуре — плотные танины и свежая кислотность.",
         ),
         (
             "Кинзмараули",
@@ -104,6 +108,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "Red",
             "Saperavi",
             "11.5",
+            "Полусладкое красное из Кахетии, знаменитое своей мягкостью. Аромат вишни, ежевики и сливы, бархатистые танины и гармоничная сладость без приторности.",
         ),
         (
             "Красностоп Золотовский",
@@ -114,6 +119,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "Red",
             "Krasnostop",
             "13.0",
+            "Среднетелое красное из донского сорта Красностоп Золотовский. Вишня, красные ягоды и лёгкие пряные ноты, мягкие танины и приятная округлость.",
         ),
         (
             "Каберне Фран Резерв",
@@ -124,6 +130,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "Red",
             "Cabernet Franc",
             "13.5",
+            "Крымское красное с травянистыми нотами, малиной и фиалкой. Средние танины, изящная структура и выраженная свежесть, характерные для Каберне Фран.",
         ),
         (
             "Темпранильо Крианса",
@@ -134,6 +141,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "Red",
             "Tempranillo",
             "14.0",
+            "Классическая риоха из Темпранильо с выдержкой в дубе. Вишня, ваниль, кожа и табачные оттенки, уверенные танины и долгое послевкусие.",
         ),
         (
             "Брют Блан де Блан",
@@ -144,6 +152,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "Sparkling",
             "Chardonnay",
             "12.0",
+            "Игристое из шампанского региона, приготовленное только из Шардоне. Мелкое и стойкое перлаж, ароматы бриоши, цитрусовых и миндаля, тонкий и сухой вкус.",
         ),
         (
             "Просекко Экстра Драй",
@@ -154,6 +163,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "Sparkling",
             "Glera",
             "11.0",
+            "Лёгкое игристое из Венето с ароматами зелёного яблока, груши и белых цветов. Мягкие пузырьки и умеренная сладость делают его простым и приятным для любого случая.",
         ),
         (
             "Розе Прованс",
@@ -164,6 +174,7 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "Rosé",
             "Grenache",
             "12.5",
+            "Нежно-розовое сухое вино с ароматами клубники, цитрусовых и белого персика. Освежающая кислотность и лёгкость — идеальный выбор для летних вечеров.",
         ),
         (
             "Рислинг Шпетлезе",
@@ -174,18 +185,19 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
             "White",
             "Riesling",
             "8.5",
+            "Немецкий Рислинг с лёгкой сладостью и яркой кислотностью. Аромат персика, абрикоса, мёда и лайма, невысокий градус и изящная минеральная нота.",
         ),
     ];
 
     let mut wines = Vec::with_capacity(entries.len());
 
-    for (name, producer, country, region, year, wine_type, grape, alcohol) in entries {
+    for (name, producer, country, region, year, wine_type, grape, alcohol, description) in entries {
         let references = catalog::references(producer, wine_type, grape).await?;
 
         wines.push(
             create!(Wine {
                 name: name,
-                description: format!("{name}: {grape}, {region}, {year}."),
+                description: description,
                 winery: &references.winery,
                 country: country,
                 region: region,
@@ -195,12 +207,34 @@ async fn catalog() -> laravel::Result<Vec<Wine>> {
                 alcohol_percentage: alcohol
                     .parse::<Decimal>()
                     .map_err(|error| laravel::Error::msg(error.to_string()))?,
+                image: image_url(name).await?,
             })
             .await?,
         );
     }
 
     Ok(wines)
+}
+
+/// The bottle photo served from the `public` disk; wines without one are drawn as a placeholder.
+async fn image_url(wine: &str) -> laravel::Result<Option<String>> {
+    let file = match wine {
+        "Альбариньо Атлантико" => "wine_PNG9462.webp",
+        "Шардоне Резерв" => "wine_PNG9461.webp",
+        "Совиньон Блан Мальборо" => "wine_PNG9467.webp",
+        "Саперави Кахети" => "wine_PNG9464.webp",
+        "Кинзмараули" => "wine_PNG99057.webp",
+        "Красностоп Золотовский" => "wine_PNG9473.webp",
+        "Каберне Фран Резерв" => "wine_PNG99054.webp",
+        "Темпранильо Крианса" => "wine_PNG9465.webp",
+        "Брют Блан де Блан" => "wine_PNG9482.webp",
+        "Рислинг Шпетлезе" => "wine_PNG9467.webp",
+        "Просекко Экстра Драй" => "d19247.webp",
+        "Розе Прованс" => "d21258.webp",
+        _ => return Ok(None),
+    };
+
+    Ok(Some(laravel::storage::disk("public")?.url(&format!("wines/{file}")).await?))
 }
 
 async fn plan(name: &str) -> laravel::Result<EventPlan> {

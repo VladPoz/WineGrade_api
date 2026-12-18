@@ -86,6 +86,7 @@ pub struct EventWineResource {
     pub wine_type: String,
     pub production_year: i16,
     pub description: Option<String>,
+    pub image: Option<String>,
     pub note: Option<String>,
     pub url: String,
 }
@@ -103,6 +104,7 @@ impl EventWineResource {
             wine_type: wine.wine_type.name.clone(),
             production_year: wine.production_year,
             description: wine.description.clone(),
+            image: wine.image.clone(),
             note: event_wine.note.clone(),
             url: route!(wines::show, wine.id)?,
         })
